@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Banda de alergat</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#0f1418;--card:#1a2228;--ink:#eef3f5;--mut:#8fa1ab;--acc:#3ddc97;--red:#e5322d;--warn:#ffb020}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 150px);-webkit-user-select:none;user-select:none}
+h1{font-size:22px;margin:14px 0 6px}
+#st{color:var(--mut);font-size:15px;margin-bottom:10px}
+#st.ok{color:var(--acc)}#st.err{color:var(--warn)}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:14px;color:var(--ink);background:#2a353d;min-height:54px;touch-action:manipulation}
+button:active{filter:brightness(1.3)}button:disabled{opacity:.35}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:10px;margin:10px 0}
+.big{font-size:20px}
+#go{background:var(--acc);color:#062014}
+.live{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.tile{background:var(--card);border-radius:14px;padding:12px}
+.tile b{display:block;font-size:40px;line-height:1.05}
+.tile span{color:var(--mut);font-size:14px}
+.sm{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}
+.sm .tile b{font-size:22px}
+.ctl{background:var(--card);border-radius:14px;padding:12px;margin:10px 0}
+.ctl h2{font-size:15px;color:var(--mut);margin:0 0 8px;font-weight:600}
+.ctl .row{margin:0}
+.prog{display:grid;gap:10px}
+.prog button{text-align:left;background:var(--card);font-weight:600}
+.prog button small{display:block;color:var(--mut);font-weight:400;font-size:14px}
+#pinfo{color:var(--acc);font-size:15px;min-height:20px}
+label{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--mut);font-size:15px;margin:8px 0}
+input[type=range]{flex:1}
+select{font:inherit;font-size:16px;background:#2a353d;color:var(--ink);border:0;border-radius:10px;padding:8px}
+#stop{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);height:112px;font-size:34px;letter-spacing:1px;background:var(--red);color:#fff;border-radius:22px;box-shadow:0 6px 30px #000a;z-index:9}
+#help{color:var(--mut);font-size:14px}
+</style>
+</head>
+<body>
+<h1>Banda de alergat <small style="font-size:13px;color:#8fa1ab">v2</small></h1>
+<div id="st">Neconectat</div>
+<div class="row"><button id="con" class="big">Conectează banda</button></div>
+
+<div class="live">
+  <div class="tile"><span>Viteză km/h</span><b id="v">–</b></div>
+  <div class="tile"><span>Pantă %</span><b id="p">–</b></div>
+</div>
+<div class="sm">
+  <div class="tile"><span>Timp</span><b id="t">–</b></div>
+  <div class="tile"><span>Distanță</span><b id="d">–</b></div>
+  <div class="tile"><span>kcal</span><b id="k">–</b></div>
+</div>
+
+<div class="row"><button id="go" class="big" disabled>START</button></div>
+
+<div class="ctl"><h2>Viteză</h2><div class="row">
+  <button data-s="-1">−1</button><button data-s="-0.5">−0,5</button><button data-s="0.5">+0,5</button><button data-s="1">+1</button>
+</div></div>
+<div class="ctl"><h2>Pantă</h2><div class="row">
+  <button data-i="-1">−1 %</button><button data-i="1">+1 %</button>
+</div></div>
+
+<div class="ctl">
+  <h2>Programe</h2>
+  <label>Dificultate <select id="lvl"><option value="0" selected>Normal</option><option value="1">Greu</option><option value="2">Foarte greu</option><option value="3">Extrem</option></select></label>
+  <label>Viteză maximă <input id="max" type="range" min="4" max="18" step="0.5" value="12"><b id="maxv">12</b></label>
+  <div id="pinfo"></div>
+  <div class="prog" id="progs"></div>
+</div>
+<p id="help">Pe iPhone: deschide pagina în aplicația Bluefy. Când ecranul se blochează sau ieși din aplicație, pagina trimite STOP.</p>
+
+<button id="stop">STOP</button>
+
+<script>
+{
+const U=n=>"0000"+n+"-0000-1000-8000-00805f9b34fb";
+const S=U("1826"),CP=U("2ad9"),TD=U("2acd"),ST=U("2ada"),FFF0=U("fff0");
+const err=e=>e?(e.name&&e.name!=="Error"?e.name+": ":"")+(e.message||String(e)):"fără detalii";
+const $=i=>document.getElementById(i);
+let dev,cp,speed=0,incl=0,running=false,prog=null,tick=null,queue=Promise.resolve();
+const SMIN=1,SMAX=18,IMAX=18;
+
+// Programe: [minute, km/h, pantă %]. Dificultatea creste viteza si panta.
+const PROGS=[
+ {n:"Intervale",d:"Încălzire, apoi 8 sprinturi de 1 min",s:[[3,4,1],...Array.from({length:8},()=>[[1,8,1],[1,4.5,1]]).flat(),[2,4,0]]},
+ {n:"Dealul",d:"Panta urcă până la 10 %, apoi coboară",s:[[2,4,0],[2,5,2],[2,5,4],[2,5,6],[2,5,8],[2,5,10],[2,5,8],[2,5,6],[2,5,3],[2,4,0]]},
+ {n:"Piramidă",d:"Viteza crește în trepte și scade la loc",s:[[3,4,1],[2,6,1],[2,7,1],[2,8,1],[2,9,1],[2,8,1],[2,7,1],[2,6,1],[3,4,0]]},
+ {n:"Ardere",d:"Mers rapid în pantă constantă, bun pentru slăbit",s:[[3,4,2],[20,5.5,8],[2,4,0]]}
+];
+const lvlMul=[1,1.1,1.2,1.3],lvlInc=[0,1,2,3];
+function stepVals(s){const L=+$("lvl").value,mx=+$("max").value;
+ return [Math.min(mx,SMAX,Math.max(SMIN,Math.round(s[1]*lvlMul[L]*2)/2)),Math.min(IMAX,s[2]===0?0:s[2]+lvlInc[L])]}
+function render(){$("progs").innerHTML=PROGS.map((p,i)=>{const m=p.s.reduce((a,s)=>a+s[0],0),vs=p.s.map(stepVals);
+ return `<button data-p="${i}">${p.n} · ${m} min<small>${p.d} · până la ${Math.max(...vs.map(v=>v[0]))} km/h, ${Math.max(...vs.map(v=>v[1]))} %</small></button>`}).join('')}
+render();
+$("lvl").onchange=render;$("max").oninput=e=>{$("maxv").textContent=e.target.value;render()};
+
+function status(t,c){$("st").textContent=t;$("st").className=c||""}
+function send(bytes){ // comenzi una dupa alta
+ queue=queue.then(async()=>{if(!cp)throw new Error("neconectat");const b=new Uint8Array(bytes);
+  await (cp.writeValueWithResponse?cp.writeValueWithResponse(b):cp.writeValue(b))}).catch(e=>status("Eroare comandă: "+err(e),"err"));
+ return queue}
+const cmd={request:()=>send([0]),start:()=>send([7]),stop:()=>send([8,1]),
+ speed:v=>send([2,...u16(Math.round(v*100))]),incl:v=>send([3,...u16(Math.round(v*10))])};
+function u16(n){return [n&255,(n>>8)&255]}
+
+function onTD(e){const d=e.target.value;let f=d.getUint16(0,true),i=2;
+ if(!(f&1)){speed=d.getUint16(i,true)/100;i+=2}
+ if(f&2)i+=2;
+ if(f&4){$("d").textContent=((d.getUint16(i,true)|d.getUint8(i+2)<<16)/1000).toFixed(2);i+=3}
+ if(f&8){incl=d.getInt16(i,true)/10;i+=4}
+ if(f&16)i+=4;if(f&32)i+=1;if(f&64)i+=1;
+ if(f&128){$("k").textContent=d.getUint16(i,true);i+=5}
+ if(f&256)i+=1;if(f&512)i+=1;
+ if(f&1024){const s=d.getUint16(i,true);$("t").textContent=Math.floor(s/60)+":"+String(s%60).padStart(2,"0");i+=2}
+ $("v").textContent=speed.toFixed(1);$("p").textContent=incl.toFixed(0);running=speed>0;$("go").disabled=!cp||running}
+function onST(e){const op=e.target.value.getUint8(0);
+ if(op===2||op===3){running=false;if(prog)endProg("Program oprit de bandă")}
+ if(op===3)status("Oprită de cheia de siguranță","err")}
+
+async function connect(){
+ if(!navigator.bluetooth){status("Browserul nu are Bluetooth. Pe iPhone folosește aplicația Bluefy.","err");return}
+ let pas="1 alegere bandă";
+ try{
+  status("Caut banda…");
+  if(!dev){dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:"FS-"}],optionalServices:[S,FFF0]});
+   dev.addEventListener("gattserverdisconnected",()=>{cp=null;if(prog)endProg("Legătura s-a pierdut");status("Deconectat – apasă Conectează","err");$("go").disabled=true})}
+  pas="2 conectare";status("Mă conectez…");
+  const g=await dev.gatt.connect();
+  pas="3 serviciu FTMS";const sv=await g.getPrimaryService(S);
+  pas="4 control point";cp=await sv.getCharacteristic(CP);
+  try{await cp.startNotifications()}catch(_){}
+  pas="5 date bandă";const td=await sv.getCharacteristic(TD);td.addEventListener("characteristicvaluechanged",onTD);await td.startNotifications();
+  try{const st=await sv.getCharacteristic(ST);st.addEventListener("characteristicvaluechanged",onST);await st.startNotifications()}catch(_){}
+  pas="6 preluare control";const b=new Uint8Array([0]);await (cp.writeValueWithResponse?cp.writeValueWithResponse(b):cp.writeValue(b));
+  status("Conectat la "+(dev.name||"bandă"),"ok");$("go").disabled=false;$("con").textContent="Reconectează";
+ }catch(e){if(pas.startsWith("1"))dev=null;status("Nu m-am conectat (pas "+pas+"): "+err(e),"err")}
+}
+
+function stopAll(){if(prog)endProg("Program oprit");cmd.stop()}
+function endProg(msg){clearInterval(tick);prog=null;$("pinfo").textContent=msg||""}
+async function runProg(i){
+ if(!cp){status("Conectează întâi banda","err");return}
+ if(prog)endProg();
+ const p=PROGS[i],steps=p.s.map(s=>[s[0]*60,...stepVals(s)]),total=steps.reduce((a,s)=>a+s[0],0);
+ prog={p,steps,el:0,cur:-1,startAt:Date.now()+(running?0:4000)};
+ if(!running)await cmd.start();
+ $("pinfo").textContent=p.n+": pornește…";
+ tick=setInterval(()=>{if(!prog)return;const now=Date.now();if(now<prog.startAt)return;
+  const el=Math.floor((now-prog.startAt)/1000);let a=0,k=0;while(k<steps.length&&el>=a+steps[k][0]){a+=steps[k][0];k++}
+  if(k>=steps.length){endProg(p.n+": gata");cmd.stop();return}
+  if(k!==prog.cur){prog.cur=k;cmd.speed(steps[k][1]);cmd.incl(steps[k][2])}
+  const left=a+steps[k][0]-el,rest=total-el;
+  $("pinfo").textContent=`${p.n} · pas ${k+1}/${steps.length}: ${steps[k][1]} km/h, ${steps[k][2]} % · încă ${left}s · total ${Math.floor(rest/60)}:${String(rest%60).padStart(2,"0")}`},500);
+}
+
+$("con").onclick=connect;
+$("go").onclick=()=>{if(prog)endProg();cmd.start()};
+$("stop").onclick=stopAll;
+document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{if(prog)endProg("Program oprit – control manual");
+ const v=Math.min(+$("max").value,SMAX,Math.max(SMIN,Math.round((speed+ +b.dataset.s)*10)/10));cmd.speed(v)});
+document.querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>{if(prog)endProg("Program oprit – control manual");
+ cmd.incl(Math.min(IMAX,Math.max(0,Math.round(incl+ +b.dataset.i))))});
+$("progs").onclick=e=>{const b=e.target.closest("[data-p]");if(b)runProg(+b.dataset.p)};
+// Siguranta: ecran blocat / iesire din aplicatie => STOP
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&cp)stopAll()});
+addEventListener("pagehide",()=>{if(cp)stopAll()});
+}
+</script>
+</body>
+</html>
